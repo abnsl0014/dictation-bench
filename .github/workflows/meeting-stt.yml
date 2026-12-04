@@ -9,7 +9,7 @@ on:
     branches: [main]
     paths: ['vm/meeting-stt/start']
 permissions:
-  contents: read
+  contents: write
 jobs:
   repro:
     if: github.repository == 'abnsl0014/dictation-bench'
@@ -40,9 +40,15 @@ jobs:
         if: always()
         shell: pwsh
         run: python vm/meeting-stt/seal.py "$env:MSTT_OUT" "$env:RUNNER_TEMP\results.enc"
-      - uses: actions/upload-artifact@v4
+      - name: Push sealed results
         if: always()
-        with:
-          name: results
-          path: ${{ runner.temp }}\results.enc
-          retention-days: 7
+        shell: pwsh
+        run: |
+          $d = "$env:RUNNER_TEMP\resrepo"; New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\results.enc" "$d\results-$env:GITHUB_RUN_ID.enc"
+          $hdr = git config --get http.https://github.com/.extraheader
+          git -C $d init -q -b mstt-results
+          git -C $d config http.https://github.com/.extraheader "$hdr"
+          git -C $d -c user.name=bench-vm -c user.email=bench-vm@users.noreply.github.com add -A
+          git -C $d -c user.name=bench-vm -c user.email=bench-vm@users.noreply.github.com commit -qm "results $env:GITHUB_RUN_ID"
+          git -C $d push -q -f "https://github.com/$env:GITHUB_REPOSITORY" HEAD:mstt-results
