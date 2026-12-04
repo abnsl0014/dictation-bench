@@ -20,9 +20,8 @@ Get-Process -Name 'Blip-AI','Blip AI' -ErrorAction SilentlyContinue | Stop-Proce
 $appRoot = "$env:LOCALAPPDATA\Programs\blip-ai"
 $exe = Get-ChildItem $appRoot -Filter '*.exe' | Where-Object { $_.Name -notmatch 'Uninstall' } | Select-Object -First 1
 L "installed exe: $($exe.FullName)"
-$env:ELECTRON_RUN_AS_NODE = '1'
-$electronVer = (& $exe.FullName -e "process.stdout.write(process.versions.electron)") 2>$null
-Remove-Item Env:ELECTRON_RUN_AS_NODE
+$electronVer = python -c "import re,sys;d=open(sys.argv[1],'rb').read();m=re.search(rb'Electron/(\d+\.\d+\.\d+)',d);print(m.group(1).decode() if m else '')" $exe.FullName
+if (-not $electronVer) { $electronVer = '37' }
 L "electron version: $electronVer"
 
 # 2. Unpack the app (asar + unpacked native modules)
@@ -35,7 +34,7 @@ Get-ChildItem "$app\node_modules\@fugood" -Recurse -Filter *.node -ErrorAction S
 # 3. Same Electron as the app, to host the harness
 Push-Location $work
 npm init -y 2>&1 | Out-Null
-npm install --no-audit --no-fund "electron@$electronVer" 2>&1 | Out-Null
+npm install --no-audit --no-fund "electron@$electronVer" *> "$out\npm.txt"
 Pop-Location
 $electron = "$work\node_modules\electron\dist\electron.exe"
 L "harness electron exists: $(Test-Path $electron)"
@@ -54,7 +53,6 @@ function Harness([string]$phase, [string[]]$scen) {
   $p = Start-Process $electron -ArgumentList (@("`"$PSScriptRoot\harness.js`"", "`"$app`"", "`"$models`"", "`"$out\results.jsonl`"") + $scen) `
     -RedirectStandardOutput "$out\$phase.stdout.txt" -RedirectStandardError "$out\$phase.stderr.txt" -PassThru -Wait
   L "phase $phase harness exit $($p.ExitCode)"
-  "{""phase"":""$phase"",""harnessExit"":$($p.ExitCode)}" | Add-Content "$out\results.jsonl"
 }
 
 L "vulkan-1.dll in System32 before: $(Test-Path C:\Windows\System32\vulkan-1.dll)"
@@ -63,16 +61,6 @@ L "cpu: $((Get-CimInstance Win32_Processor).Name); RAM GB $([math]::Round((Get-C
 
 # Phase A: runner as-is (no GPU)
 Harness 'A' @('crashcodes', 'vulkan:turbo:transcribe', 'default:turbo:load', 'vulkan:corrupt:load')
-
-# Phase B: Vulkan loader installed, no Vulkan driver
-try {
-  Invoke-WebRequest 'https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip' -OutFile "$work\vkrt.zip" -UseBasicParsing
-  Expand-Archive "$work\vkrt.zip" "$work\vkrt" -Force
-  $dll = Get-ChildItem "$work\vkrt" -Recurse -Filter vulkan-1.dll | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1
-  Copy-Item $dll.FullName C:\Windows\System32\vulkan-1.dll -Force
-  L "vulkan loader installed from $($dll.FullName.Substring($work.Length))"
-} catch { L "vulkan loader download failed: $_" }
-Harness 'B' @('vulkan:turbo:load')
 
 # Phase C: software Vulkan GPU (Mesa lavapipe)
 try {
@@ -86,6 +74,10 @@ try {
   L "lavapipe: $($asset.name) icd $($icd.Name)"
 } catch { L "mesa download failed: $_" }
 Harness 'C' @('vulkan:turbo:transcribe', 'vulkan:corrupt:load')
+
+# Phase D: Dozen (Vulkan on top of D3D12), the ICD Windows' "OpenCL, OpenGL & Vulkan Compatibility Pack" adds
+$dzn = Get-ChildItem "$work\mesa\x64" -Filter 'dzn_icd*.json' -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($dzn) { $env:VK_ICD_FILENAMES = $dzn.FullName; $env:VK_DRIVER_FILES = $dzn.FullName; L "dozen icd $($dzn.Name)"; Harness 'D' @('vulkan:turbo:transcribe') }
 Remove-Item Env:VK_ICD_FILENAMES, Env:VK_DRIVER_FILES -ErrorAction SilentlyContinue
 
 # Windows crash reports for the transcriber processes
