@@ -1,0 +1,48 @@
+# Test-only: reproduce a Blip Meeting Notes transcriber crash with the public Windows
+# build (see vm/meeting-stt/). Started by a push to main that changes vm/meeting-stt/start.
+# Results are encrypted to vm/meeting-stt/key.pem before upload, so nothing readable
+# about the run is published here.
+name: meeting-stt
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['vm/meeting-stt/start']
+permissions:
+  contents: read
+jobs:
+  repro:
+    if: github.repository == 'abnsl0014/dictation-bench'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      BLIP_VERSION: '0.5.11'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Paths
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "MSTT_OUT=$env:RUNNER_TEMP\mstt-out"
+      - name: Repro
+        shell: pwsh
+        run: |
+          python -m pip install --quiet --disable-pip-version-check soundfile numpy cryptography
+          pwsh -NoProfile -File vm/meeting-stt/run.ps1 *> $null
+          "repro script finished"
+      - name: Seal results
+        if: always()
+        shell: pwsh
+        run: python vm/meeting-stt/seal.py "$env:MSTT_OUT" "$env:RUNNER_TEMP\results.enc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results
+          path: ${{ runner.temp }}\results.enc
+          retention-days: 7
