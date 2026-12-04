@@ -31,6 +31,14 @@ L "meeting-notes present: $(Test-Path "$app\meeting-notes\stt-client.js")"
 Get-ChildItem "$app\node_modules\@fugood" -ErrorAction SilentlyContinue | ForEach-Object { L "fugood pkg: $($_.Name)" }
 Get-ChildItem "$app\node_modules\@fugood" -Recurse -Filter *.node -ErrorAction SilentlyContinue | ForEach-Object { L "native: $($_.FullName.Substring($app.Length)) $($_.Length)" }
 
+# Native whisper.cpp log, written synchronously so the last lines before a crash survive
+$hook = "if (process.env.BLIP_STT_NATIVE_LOG) { try { const w = require('@fugood/whisper.node'); const fs = require('fs'); w.toggleNativeLog(true); w.addNativeLogListener((l, t) => fs.appendFileSync(process.env.BLIP_STT_NATIVE_LOG, ``[`${l}] `${t}``)); } catch (e) {} }`n"
+$hostJs = "$app\meeting-notes\stt-host.js"
+Set-Content $hostJs ($hook + (Get-Content $hostJs -Raw)) -NoNewline
+# The proposed fix (BlipAI branch fix/meeting-stt-vulkan-fallback): same app, new stt-client.js
+Copy-Item $app "$app-fixed" -Recurse
+Copy-Item "$PSScriptRoot\fixed\stt-client.js" "$app-fixed\meeting-notes\stt-client.js" -Force
+
 # 3. Same Electron as the app, to host the harness
 Push-Location $work
 npm init -y 2>&1 | Out-Null
@@ -64,8 +72,8 @@ L "vulkan-1.dll in System32 before: $(Test-Path C:\Windows\System32\vulkan-1.dll
 Get-CimInstance Win32_VideoController | ForEach-Object { L "gpu: $($_.Name) driver $($_.DriverVersion)" }
 L "cpu: $((Get-CimInstance Win32_Processor).Name); RAM GB $([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1))"
 
-# Phase A: runner as-is (no GPU)
-Harness 'A' @('crashcodes', 'vulkan:turbo:load', 'vulkan:corrupt:load', 'vulkan:turbo:transcribe')
+# Phase A: runner as-is (no GPU): why does a damaged model die with the customer's code?
+Harness 'A' @('vulkan:corrupt:load', 'auto:corrupt:load::fixed')
 
 # Phase C: software Vulkan GPU (Mesa lavapipe)
 try {
@@ -78,11 +86,18 @@ try {
   $env:VK_DRIVER_FILES = $icd.FullName
   L "lavapipe: $($asset.name) icd $($icd.Name)"
 } catch { L "mesa download failed: $_" }
-Harness 'C' @('vulkan:turbo:load', 'vulkan:corrupt:load', 'vulkan:turbo:probe')
+Harness 'C' @(
+  'vulkan:turbo:load',
+  'vulkan:turbo:load:GGML_VK_FORCE_MAX_ALLOCATION_SIZE=268435456',
+  'vulkan:turbo:load:GGML_VK_FORCE_MAX_ALLOCATION_SIZE=33554432',
+  'vulkan:turbo:load:GGML_VK_FORCE_MAX_BUFFER_SIZE=33554432',
+  'auto:turbo:load:GGML_VK_FORCE_MAX_ALLOCATION_SIZE=33554432:fixed',
+  'auto:turbo:load::fixed'
+)
 
 # Phase D: Dozen (Vulkan on top of D3D12), the ICD Windows' "OpenCL, OpenGL & Vulkan Compatibility Pack" adds
 $dzn = Get-ChildItem "$work\mesa\x64" -Filter 'dzn_icd*.json' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($dzn) { $env:VK_ICD_FILENAMES = $dzn.FullName; $env:VK_DRIVER_FILES = $dzn.FullName; L "dozen icd $($dzn.Name)"; Harness 'D' @('vulkan:turbo:load') }
+if ($dzn) { $env:VK_ICD_FILENAMES = $dzn.FullName; $env:VK_DRIVER_FILES = $dzn.FullName; L "dozen icd $($dzn.Name)"; Harness 'D' @('vulkan:turbo:load', 'auto:turbo:load::fixed') }
 Remove-Item Env:VK_ICD_FILENAMES, Env:VK_DRIVER_FILES -ErrorAction SilentlyContinue
 
 # Windows crash reports for the transcriber processes

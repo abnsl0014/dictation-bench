@@ -25,24 +25,35 @@ function pcmFrom(file) {
 }
 
 async function runScenario(name) {
-  // name: variant[:model][:what]   e.g. vulkan:turbo:transcribe, default:turbo:load
-  const [variant, modelKey = 'turbo', what = 'transcribe'] = name.split(':');
+  // name: variant:model:what[:K=V;K=V][:fixed]   variant 'auto' = no BLIP_WHISPER_VARIANT
+  const [variant, modelKey = 'turbo', what = 'transcribe', envStr = '', flag = ''] = name.split(':');
   const models = {
     turbo: 'ggml-large-v3-turbo-q5_0.bin',
     corrupt: 'corrupt-turbo.bin',
-    base: 'ggml-base.bin',
   };
-  process.env.BLIP_WHISPER_VARIANT = variant;
-  const { SttClient } = require(path.join(appDir, 'meeting-notes', 'stt-client.js'));
+  const outDir = path.dirname(outFile);
+  const extra = {};
+  for (const kv of envStr.split(';').filter(Boolean)) {
+    const i = kv.indexOf('=');
+    extra[kv.slice(0, i)] = kv.slice(i + 1);
+  }
+  if (variant === 'auto') delete process.env.BLIP_WHISPER_VARIANT;
+  else process.env.BLIP_WHISPER_VARIANT = variant;
+  Object.assign(process.env, extra);
+  process.env.BLIP_STT_NATIVE_LOG = path.join(outDir, name.replace(/[^a-z0-9]+/gi, '_') + '.native.log');
+  const dir = flag === 'fixed' ? appDir + '-fixed' : appDir;
+  const { SttClient } = require(path.join(dir, 'meeting-notes', 'stt-client.js'));
   const logs = [];
+  const profiles = [];
   const stt = new SttClient({
     modelPath: path.join(modelsDir, models[modelKey] || modelKey),
     vadModelPath: path.join(modelsDir, 'ggml-silero-v5.1.2.bin'),
     probe: what === 'probe',
     log: (...a) => logs.push(a.join(' ')),
+    onProfileChange: (p, info) => profiles.push({ p, ...info }),
   });
   const t0 = Date.now();
-  const rec = { scenario: name };
+  const rec = { scenario: name, profiles };
   try {
     rec.engine = await stt.start();
     rec.loadOk = true;
