@@ -49,10 +49,13 @@ python -c "import os,shutil;s=r'$models\ggml-large-v3-turbo-q5_0.bin';d=r'$model
 python -c "import soundfile as sf,numpy as np;a,sr=sf.read(r'vm\audio\dep01.flac',dtype='float32');a=a.mean(1) if a.ndim>1 else a;n=int(len(a)*16000/sr);a=np.interp(np.linspace(0,len(a)-1,n),np.arange(len(a)),a);(np.clip(a,-1,1)*32767).astype('<i2').tofile(r'$models\speech.raw')"
 
 function Harness([string]$phase, [string[]]$scen) {
-  L "== phase $phase : $($scen -join ' ')"
-  $p = Start-Process $electron -ArgumentList (@("`"$PSScriptRoot\harness.js`"", "`"$app`"", "`"$models`"", "`"$out\results.jsonl`"") + $scen) `
-    -RedirectStandardOutput "$out\$phase.stdout.txt" -RedirectStandardError "$out\$phase.stderr.txt" -PassThru -Wait
-  L "phase $phase harness exit $($p.ExitCode)"
+  foreach ($sc in $scen) {
+    $tag = "$phase-" + ($sc -replace ':', '_')
+    L "== $tag"
+    $env:ELECTRON_ENABLE_LOGGING = '1'
+    & $electron "$PSScriptRoot\harness.js" "$app" "$models" "$out\results.jsonl" $sc > "$out\$tag.stdout.txt" 2> "$out\$tag.stderr.txt"
+    L "$tag harness exit $LASTEXITCODE"
+  }
 }
 
 L "vulkan-1.dll in System32 before: $(Test-Path C:\Windows\System32\vulkan-1.dll)"
