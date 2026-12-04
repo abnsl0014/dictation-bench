@@ -53,8 +53,10 @@ function Harness([string]$phase, [string[]]$scen) {
     $tag = "$phase-" + ($sc -replace ':', '_')
     L "== $tag"
     $env:ELECTRON_ENABLE_LOGGING = '1'
-    & $electron "$PSScriptRoot\harness.js" "$app" "$models" "$out\results.jsonl" $sc > "$out\$tag.stdout.txt" 2> "$out\$tag.stderr.txt"
-    L "$tag harness exit $LASTEXITCODE"
+    $p = Start-Process $electron -ArgumentList @("`"$PSScriptRoot\harness.js`"", "`"$app`"", "`"$models`"", "`"$out\results.jsonl`"", $sc) `
+      -RedirectStandardOutput "$out\$tag.stdout.txt" -RedirectStandardError "$out\$tag.stderr.txt" -PassThru
+    if (-not $p.WaitForExit(420000)) { L "$tag TIMEOUT, killing"; Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -Force }
+    else { L "$tag harness exit $($p.ExitCode)" }
   }
 }
 
@@ -63,7 +65,7 @@ Get-CimInstance Win32_VideoController | ForEach-Object { L "gpu: $($_.Name) driv
 L "cpu: $((Get-CimInstance Win32_Processor).Name); RAM GB $([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1))"
 
 # Phase A: runner as-is (no GPU)
-Harness 'A' @('crashcodes', 'vulkan:turbo:transcribe', 'default:turbo:load', 'vulkan:corrupt:load')
+Harness 'A' @('crashcodes', 'vulkan:turbo:load', 'vulkan:corrupt:load', 'vulkan:turbo:transcribe')
 
 # Phase C: software Vulkan GPU (Mesa lavapipe)
 try {
@@ -76,11 +78,11 @@ try {
   $env:VK_DRIVER_FILES = $icd.FullName
   L "lavapipe: $($asset.name) icd $($icd.Name)"
 } catch { L "mesa download failed: $_" }
-Harness 'C' @('vulkan:turbo:transcribe', 'vulkan:corrupt:load')
+Harness 'C' @('vulkan:turbo:load', 'vulkan:corrupt:load', 'vulkan:turbo:probe')
 
 # Phase D: Dozen (Vulkan on top of D3D12), the ICD Windows' "OpenCL, OpenGL & Vulkan Compatibility Pack" adds
 $dzn = Get-ChildItem "$work\mesa\x64" -Filter 'dzn_icd*.json' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($dzn) { $env:VK_ICD_FILENAMES = $dzn.FullName; $env:VK_DRIVER_FILES = $dzn.FullName; L "dozen icd $($dzn.Name)"; Harness 'D' @('vulkan:turbo:transcribe') }
+if ($dzn) { $env:VK_ICD_FILENAMES = $dzn.FullName; $env:VK_DRIVER_FILES = $dzn.FullName; L "dozen icd $($dzn.Name)"; Harness 'D' @('vulkan:turbo:load') }
 Remove-Item Env:VK_ICD_FILENAMES, Env:VK_DRIVER_FILES -ErrorAction SilentlyContinue
 
 # Windows crash reports for the transcriber processes

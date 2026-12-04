@@ -67,7 +67,6 @@ async function crashCodes() {
     abort: 'process.abort()',
     exitNeg: 'process.exit(-36864)',
     exitBig: 'process.exit(0xC0000005)',
-    oom: 'const a=[]; for(;;) a.push(Buffer.alloc(1<<28, 1));',
     stackOverflow: 'function f(){return f()+1}; f();',
   };
   for (const [kind, code] of Object.entries(kinds)) {
