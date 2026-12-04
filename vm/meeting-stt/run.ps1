@@ -72,33 +72,11 @@ L "vulkan-1.dll in System32 before: $(Test-Path C:\Windows\System32\vulkan-1.dll
 Get-CimInstance Win32_VideoController | ForEach-Object { L "gpu: $($_.Name) driver $($_.DriverVersion)" }
 L "cpu: $((Get-CimInstance Win32_Processor).Name); RAM GB $([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1))"
 
-# Phase A: runner as-is (no GPU): why does a damaged model die with the customer's code?
-Harness 'A' @('vulkan:corrupt:load', 'auto:corrupt:load::fixed')
-
-# Phase C: software Vulkan GPU (Mesa lavapipe)
-try {
-  $rel = Invoke-RestMethod 'https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest'
-  $asset = $rel.assets | Where-Object { $_.name -match 'release-msvc\.7z$' } | Select-Object -First 1
-  Invoke-WebRequest $asset.browser_download_url -OutFile "$work\mesa.7z" -UseBasicParsing
-  7z x "$work\mesa.7z" "-o$work\mesa" -y | Out-Null
-  $icd = Get-ChildItem "$work\mesa\x64" -Filter 'lvp_icd*.json' | Select-Object -First 1
-  $env:VK_ICD_FILENAMES = $icd.FullName
-  $env:VK_DRIVER_FILES = $icd.FullName
-  L "lavapipe: $($asset.name) icd $($icd.Name)"
-} catch { L "mesa download failed: $_" }
-Harness 'C' @(
-  'vulkan:turbo:load',
-  'vulkan:turbo:load:GGML_VK_FORCE_MAX_ALLOCATION_SIZE=268435456',
-  'vulkan:turbo:load:GGML_VK_FORCE_MAX_ALLOCATION_SIZE=33554432',
-  'vulkan:turbo:load:GGML_VK_FORCE_MAX_BUFFER_SIZE=33554432',
-  'auto:turbo:load:GGML_VK_FORCE_MAX_ALLOCATION_SIZE=33554432:fixed',
-  'auto:turbo:load::fixed'
-)
-
-# Phase D: Dozen (Vulkan on top of D3D12), the ICD Windows' "OpenCL, OpenGL & Vulkan Compatibility Pack" adds
-$dzn = Get-ChildItem "$work\mesa\x64" -Filter 'dzn_icd*.json' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($dzn) { $env:VK_ICD_FILENAMES = $dzn.FullName; $env:VK_DRIVER_FILES = $dzn.FullName; L "dozen icd $($dzn.Name)"; Harness 'D' @('vulkan:turbo:load', 'auto:turbo:load::fixed') }
-Remove-Item Env:VK_ICD_FILENAMES, Env:VK_DRIVER_FILES -ErrorAction SilentlyContinue
+# The test build itself (its own stt-client.js, no override): normal model, then a damaged one
+$sig = Get-AuthenticodeSignature $exe.FullName
+L "signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+L "fallback code in build: $((Select-String -Path "$app\meeting-notes\stt-client.js" -Pattern 'gpu-safe' -SimpleMatch -Quiet))"
+Harness 'T' @('auto:turbo:load', 'auto:turbo:probe', 'auto:corrupt:load')
 
 # Windows crash reports for the transcriber processes
 Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1001, 1026; StartTime = $t0 } -ErrorAction SilentlyContinue |

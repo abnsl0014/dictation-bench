@@ -16,7 +16,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 90
     env:
-      BLIP_VERSION: '0.5.11'
+      BLIP_VERSION: '0.5.11-meetfix.1'
     steps:
       - uses: actions/checkout@v4
         with:
